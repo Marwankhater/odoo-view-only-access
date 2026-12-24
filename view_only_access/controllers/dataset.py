@@ -5,8 +5,7 @@ outside the database first (send an email, call a device, start a sync). So a vi
 call only methods that read: the ones Odoo marks read-only, the ones models/showing.py knows, the
 user's own settings, and anything on a wizard.
 """
-from odoo import _, http
-from odoo.exceptions import AccessError
+from odoo import http
 from odoo.http import request
 
 from odoo.addons.web.controllers.dataset import DataSet
@@ -22,7 +21,7 @@ def _refuse_unless_reading(model, method):
         function = getattr(type(Model), method, None)
         if function is not None and getattr(function, '_readonly', False):
             return
-        raise AccessError(_("View only: you can see this, but not add, change or delete it."))
+        raise request.env['base']._view_only_error()
 
 
 class ViewOnlyDataSet(DataSet):

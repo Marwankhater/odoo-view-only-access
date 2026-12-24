@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the module and run its tests
         run: |
-          docker run --rm --network host -v "$PWD:/mnt/extra-addons:ro" odoo:${{ matrix.odoo }} \
+          docker run --rm --network host -e HOST=localhost -e USER=odoo -e PASSWORD=odoo -v "$PWD:/mnt/extra-addons:ro" odoo:${{ matrix.odoo }} \
             odoo -d test --db_host localhost --db_user odoo --db_password odoo \
             -i view_only_access --with-demo --test-enable --test-tags /view_only_access --stop-after-init 2>&1 | tee odoo.log
           grep -E " 0 failed, 0 error\(s\) of [1-9][0-9]* tests" odoo.log
