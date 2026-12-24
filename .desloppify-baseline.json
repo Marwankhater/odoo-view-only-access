@@ -1,0 +1,11 @@
+{
+ "orphaned::tools/desloppify_gate.py": 1,
+ "orphaned::view_only_access/__manifest__.py": 1,
+ "smells::view_only_access/models/views.py::annotation_quality": 1,
+ "smells::view_only_access/models/views.py::high_cyclomatic_complexity": 1,
+ "test_coverage::view_only_access/controllers/dataset.py::untested_module": 1,
+ "test_coverage::view_only_access/models/base.py::untested_module": 1,
+ "test_coverage::view_only_access/models/ir_http.py::untested_module": 1,
+ "test_coverage::view_only_access/models/res_users.py::untested_module": 1,
+ "test_coverage::view_only_access/models/views.py::untested_module": 1
+}

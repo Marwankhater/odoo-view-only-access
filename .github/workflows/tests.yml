@@ -1,0 +1,26 @@
+name: tests
+
+on: [push, pull_request]
+
+jobs:
+  odoo:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        odoo: ["19.0"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the module and run its tests
+        run: |
+          docker run --rm --network host -v "$PWD:/mnt/extra-addons:ro" odoo:${{ matrix.odoo }} \
+            odoo -d test --db_host localhost --db_user odoo --db_password odoo \
+            -i view_only_access --with-demo --test-enable --test-tags /view_only_access --stop-after-init 2>&1 | tee odoo.log
+          grep -E " 0 failed, 0 error\(s\) of [1-9][0-9]* tests" odoo.log

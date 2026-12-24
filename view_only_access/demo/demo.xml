@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Invented sample data. The user has no password: an administrator sets one. -->
+    <record id="demo_viewer" model="res.users">
+        <field name="name">Demo Auditor</field>
+        <field name="login">demo.auditor</field>
+        <field name="group_ids" eval="[(6, 0, [ref('view_only_access.group_view_only')])]"/>
+    </record>
+    <record id="demo_supplier" model="res.partner">
+        <field name="name">Sample Supplier Co</field>
+        <field name="is_company" eval="True"/>
+        <field name="email">supplier@example.com</field>
+    </record>
+    <record id="demo_customer" model="res.partner">
+        <field name="name">Sample Customer</field>
+        <field name="email">customer@example.com</field>
+    </record>
+</odoo>
