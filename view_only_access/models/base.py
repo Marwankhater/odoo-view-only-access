@@ -5,10 +5,11 @@ sudo() keeps. So it holds on every path: a form, a button, a wizard's action, a 
 that switches to sudo on the user's behalf.
 
 What stays open is what using the screens writes by itself. Opening a page (a GET request) and
-signing in only read for the user, but Odoo and its apps write their own bookkeeping on the way:
-the last sign-in, the visit log, the company channels a new employee is added to. Those requests
-are not refused, so each such side effect needs no listing of its own. Every change the user can
-ask for goes through a POST (a form, a button, a controller) and is refused. Also open: wizards
+signing in make Odoo and its apps write their own bookkeeping as superuser: the last sign-in, the
+visit log, the company channels a new employee is added to. Those superuser writes are not refused,
+so each such side effect needs no listing of its own; a write in the user's own name still is. The
+limit: a controller of another module that changes data with sudo() on a GET is not stopped.
+Also open: wizards
 (transient records, discarded), presence, the user's own settings and notifications. The password is set by an
 administrator: changing it sends a security notice, which is a message like any other.
 
@@ -21,10 +22,8 @@ from odoo import _, api, models
 from odoo.http import request
 from odoo.exceptions import AccessError
 
-# The bookkeeping the web client writes for any signed-in user, and the emails Odoo sends by itself
-# (the notice that a password changed). A message in the chatter is a mail.message, which stays closed.
+# The bookkeeping the web client writes for any signed-in user. Messages and emails stay closed.
 HOUSEKEEPING = frozenset({
-    'mail.mail',
     'res.users.log',
     'res.users.settings',
     'res.users.settings.volumes',
@@ -46,7 +45,7 @@ HOUSEKEEPING = frozenset({
 # both sit on the user's partner. Only these, only on the user's own records.
 OWN_SETTINGS = frozenset({'tz', 'lang'})
 
-# Requests that only show something: Odoo writes its own bookkeeping while serving them.
+# Requests that only show something: Odoo writes its own bookkeeping, as superuser, while serving them.
 # /report/download prints the same page as a GET of /report/pdf.
 READING_PATHS = ('/web/login', '/report/download')
 
@@ -93,7 +92,7 @@ class Base(models.AbstractModel):
             return False
         if self._transient and self._name not in CLOSED_WIZARDS:
             return False
-        return self._view_only_uid() and not _serving_a_page()
+        return self._view_only_uid() and not (self.env.su and _serving_a_page())
 
     def _view_only_error(self):
         return AccessError(_("View only: you can see this, but not add, change or delete it."))

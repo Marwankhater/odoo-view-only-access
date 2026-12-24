@@ -12,7 +12,6 @@ anything that reads them directly are unchanged.
 """
 from odoo import api, models, tools
 from odoo.exceptions import AccessDenied
-from odoo.http import request
 
 VIEW_ONLY = 'view_only_access.group_view_only'
 
@@ -62,9 +61,9 @@ class ResUsers(models.Model):
         return super()._get_group_ids()
 
     def _check_credentials(self, credential, env):
-        """The role signs in from the browser only. XML-RPC and JSON-RPC would let it pull every
-        table at once, which is an export."""
+        """No XML-RPC or JSON-RPC (Odoo marks them not interactive): they would let the role pull
+        every table at once, which is an export."""
         result = super()._check_credentials(credential, env)
-        if request and self._is_view_only() and not request.httprequest.path.startswith('/web'):
+        if not env.get('interactive', True) and self._is_view_only():
             raise AccessDenied()
         return result

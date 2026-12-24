@@ -1,8 +1,14 @@
+import json
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
 from lxml import etree
 
-from odoo.exceptions import AccessError
+from odoo import http
+from odoo.exceptions import AccessError, UserError
 from odoo.tools import mute_logger
 from odoo.tests import HttpCase, TransactionCase, new_test_user, tagged
+from odoo.tests.common import JsonRpcException
 
 from ..models.showing import button_shows
 
@@ -50,6 +56,33 @@ class TestViewOnly(TransactionCase):
         with self.assertRaises(AccessError):
             self.partner.with_user(self.viewer).sudo().write({'name': 'Changed'})
 
+    def test_a_page_load_changes_nothing_in_its_name(self):
+        partner = self.partner.with_user(self.viewer)
+        with patch('odoo.addons.view_only_access.models.base._serving_a_page', return_value=True):
+            self.assertFalse(partner.has_access('write'))
+            with self.assertRaises(AccessError):
+                partner.write({'name': 'Changed'})
+            # Odoo's own bookkeeping while it serves the page runs as superuser.
+            partner.sudo().write({'comment': 'visited'})
+
+    def test_it_sends_no_email(self):
+        with self.assertRaises(AccessError):
+            self.env['mail.mail'].with_user(self.viewer).create({'subject': 'Hi', 'email_to': 'a@example.com'})
+        template = self.env['mail.template'].create({
+            'name': 'Hello', 'model_id': self.env.ref('base.model_res_partner').id,
+            'subject': 'Hello', 'email_to': 'a@example.com', 'body_html': '<p>Hello</p>'})
+        with self.assertRaises(AccessError):
+            template.with_user(self.viewer).send_mail(self.partner.id)
+        with self.assertRaises(AccessError):
+            self.env['mail.compose.message'].with_user(self.viewer).create({
+                'composition_mode': 'mass_mail', 'model': 'res.partner',
+                'res_ids': str(self.partner.ids), 'subject': 'Hi', 'body': '<p>Hi</p>',
+            }).action_send_mail()
+
+    def test_it_exports_no_rows(self):
+        with self.assertRaises(UserError):
+            self.partner.with_user(self.viewer).export_data(['name'])
+
     def test_it_is_not_an_administrator_and_cannot_export(self):
         self.assertFalse(self.viewer.has_group('base.group_system'))
         self.assertFalse(self.viewer.has_group('base.group_erp_manager'))
@@ -88,20 +121,57 @@ class TestViewOnly(TransactionCase):
 @tagged('post_install', '-at_install')
 class TestViewOnlySignsIn(HttpCase):
 
-    def test_it_signs_in_and_the_web_client_opens(self):
-        new_test_user(self.env, login='viewer2', password='viewer2-pass-1',
-                      groups='view_only_access.group_view_only')
-        self.authenticate('viewer2', 'viewer2-pass-1')
-        response = self.url_open('/odoo', allow_redirects=False, timeout=120)
-        self.assertEqual(response.status_code, 200, response.headers.get('Location'))
+    def setUp(self):
+        super().setUp()
+        self.viewer = new_test_user(self.env, login='viewer2', password='viewer2-pass-1',
+                                    groups='view_only_access.group_view_only')
+
+    def sign_in(self):
+        self.authenticate(None, None)
+        return self.url_open('/web/login', data={
+            'login': 'viewer2', 'password': 'viewer2-pass-1', 'csrf_token': http.Request.csrf_token(self),
+        }, timeout=120)
+
+    def assertRefused(self, route, model, method, args):
+        with self.assertRaises(JsonRpcException) as caught, mute_logger('odoo.http'):
+            self.make_jsonrpc_request(route, {'model': model, 'method': method, 'args': args, 'kwargs': {}})
+        self.assertIn('AccessError', str(caught.exception))
+
+    def test_it_signs_in_through_the_login_page(self):
+        response = self.sign_in()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('/odoo', response.url)
 
     def test_a_change_sent_from_the_page_is_still_refused(self):
-        viewer = new_test_user(self.env, login='viewer3', password='viewer3-pass-1',
-                               groups='view_only_access.group_view_only')
-        self.authenticate('viewer3', 'viewer3-pass-1')
-        with self.assertRaises(Exception), mute_logger('odoo.http'):
-            self.make_jsonrpc_request('/web/dataset/call_kw/res.partner/write', {
-                'model': 'res.partner', 'method': 'write',
-                'args': [viewer.partner_id.ids, {'name': 'Changed'}], 'kwargs': {},
-            })
-        self.assertNotEqual(viewer.partner_id.name, 'Changed')
+        self.sign_in()
+        self.assertRefused('/web/dataset/call_kw/res.partner/write', 'res.partner', 'write',
+                           [self.viewer.partner_id.ids, {'name': 'Changed'}])
+        self.assertNotEqual(self.viewer.partner_id.name, 'Changed')
+
+    def test_a_wizard_button_that_does_more_than_show_is_refused(self):
+        wizard = self.env['base.partner.merge.automatic.wizard'].with_user(self.viewer).create({})
+        self.sign_in()
+        self.assertRefused('/web/dataset/call_button', 'base.partner.merge.automatic.wizard',
+                           'action_start_manual_process', [wizard.ids])
+
+    def test_it_is_refused_over_xml_rpc(self):
+        new_test_user(self.env, login='staff', password='staff-pass-1', groups='base.group_user')
+        db = self.env.cr.dbname
+        self.assertTrue(self.xmlrpc_common.authenticate(db, 'staff', 'staff-pass-1', {}))
+        with mute_logger('odoo.http'):
+            self.assertFalse(self.xmlrpc_common.authenticate(db, 'viewer2', 'viewer2-pass-1', {}))
+
+    def test_an_api_key_made_before_the_role_stops_working(self):
+        user = new_test_user(self.env, login='staff2', password='staff2-pass-1', groups='base.group_user')
+        key = self.env['res.users.apikeys'].with_user(user)._generate(
+            'rpc', 'key', datetime.now() + timedelta(hours=12))
+
+        def call():
+            return self.url_open('/json/2/res.partner/search_count', data=json.dumps({'domain': []}), headers={
+                'Authorization': 'Bearer %s' % key, 'Content-Type': 'application/json',
+                'X-Odoo-Database': self.env.cr.dbname})
+
+        self.assertEqual(call().status_code, 200)
+        user.group_ids += self.env.ref('view_only_access.group_view_only')
+        with mute_logger('odoo.http'):
+            self.assertIn(call().status_code, (401, 403))
